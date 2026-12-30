@@ -954,23 +954,28 @@ class BilibiliMixin:
         quality: str,
         source_url: str | None,
     ) -> str:
-        lines = [
-            "🎬 B站",
-            f"标题：{title}",
-            f"UP主：{up_name}",
-            f"播放：{self._format_count(view_count)}",
-            f"点赞：{self._format_count(likes)}",
-            f"投币：{self._format_count(coins)}",
-            f"分享：{self._format_count(shares)}",
-            f"评论：{self._format_count(comments)}",
-        ]
+        """紧凑三行摘要: 标题 / UP主+时长+画质 / 数据行(不换行堆叠)"""
         duration = BilibiliMixin._format_duration(duration_seconds)
+        info_parts = [f"UP：{up_name}"]
         if duration:
-            lines.append(f"时长：{duration}")
+            info_parts.append(f"时长 {duration}")
         if quality:
-            lines.append(f"画质：{quality}")
-        if source_url:
-            lines.append(f"链接：{source_url}")
+            info_parts.append(quality)
+        stat_parts = [
+            f"▶{self._format_count(view_count)}",
+            f"👍{self._format_count(likes)}",
+        ]
+        if coins:
+            stat_parts.append(f"🪙{self._format_count(coins)}")
+        if comments:
+            stat_parts.append(f"💬{self._format_count(comments)}")
+        if shares:
+            stat_parts.append(f"🔁{self._format_count(shares)}")
+        lines = [
+            title,
+            "｜".join(info_parts),
+            " ".join(stat_parts),
+        ]
         return "\n".join(lines)
 
     async def _render_bili_card(
@@ -1154,7 +1159,7 @@ class BilibiliMixin:
                         event.set_result(event.plain_result(reply))
                     return
 
-            # 非合并模式：解析完成后立刻发送文字摘要, 视频随后下载完再单独发送
+            # 非合并模式：解析完成后立刻发送 [封面图+文字摘要], 视频随后下载完再单独发送
             # (多P模式自带节点头部说明, 不重复发摘要)
             if not self.bili_merge_send and not is_multi_page:
                 early_summary = self._build_bili_summary(
@@ -1169,12 +1174,22 @@ class BilibiliMixin:
                     quality="",
                     source_url=ref.source_url,
                 )
+                cover_path = await self._download_bili_cover(
+                    cover_url, bvid, request_id
+                )
+                chain = []
+                if cover_path and cover_path.exists():
+                    chain.append(Image.fromFileSystem(str(cover_path.resolve())))
+                chain.append(Plain(early_summary))
                 logger.debug(
-                    "🚀 B站摘要先行发送%s: 标题=%s",
+                    "🚀 B站摘要先行发送%s: 标题=%s, 含封面=%s",
                     source_tag,
                     title[:30],
+                    bool(cover_path),
                 )
-                await event.send(MessageChain([Plain(early_summary)]))
+                await event.send(MessageChain(chain))
+                if cover_path and cover_path.exists():
+                    await asyncio.to_thread(cover_path.unlink, missing_ok=True)
 
             # region 下载阶段
             download_start = time.perf_counter()
