@@ -981,7 +981,7 @@ class BilibiliMixin:
         if desc:
             if len(desc) > 100:
                 desc = desc[:100] + "…"
-            lines.insert(1, f"简介：{desc}")
+            lines.insert(1, desc)
         return "\n".join(lines)
 
     async def _render_bili_card(
