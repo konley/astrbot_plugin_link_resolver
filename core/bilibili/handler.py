@@ -967,7 +967,8 @@ class BilibiliMixin:
         duration = BilibiliMixin._format_duration(duration_seconds)
         if duration:
             lines.append(f"时长：{duration}")
-        lines.append(f"画质：{quality}")
+        if quality:
+            lines.append(f"画质：{quality}")
         if source_url:
             lines.append(f"链接：{source_url}")
         return "\n".join(lines)
@@ -1152,6 +1153,28 @@ class BilibiliMixin:
                     if reply:
                         event.set_result(event.plain_result(reply))
                     return
+
+            # 非合并模式：解析完成后立刻发送文字摘要, 视频随后下载完再单独发送
+            # (多P模式自带节点头部说明, 不重复发摘要)
+            if not self.bili_merge_send and not is_multi_page:
+                early_summary = self._build_bili_summary(
+                    title=title,
+                    up_name=up_name,
+                    view_count=view_count,
+                    likes=likes,
+                    coins=coins,
+                    shares=shares,
+                    comments=comments,
+                    duration_seconds=duration_seconds,
+                    quality="",
+                    source_url=ref.source_url,
+                )
+                logger.debug(
+                    "🚀 B站摘要先行发送%s: 标题=%s",
+                    source_tag,
+                    title[:30],
+                )
+                await event.send(MessageChain([Plain(early_summary)]))
 
             # region 下载阶段
             download_start = time.perf_counter()
