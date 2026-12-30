@@ -22,7 +22,7 @@ from bilibili_api.video import (
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
-from astrbot.api.message_components import Image, Node, Nodes, Plain, Video
+from astrbot.api.message_components import Image, Node, Nodes, Plain, Reply, Video
 
 from ..common import (
     SizeLimitExceeded,
@@ -1167,6 +1167,7 @@ class BilibiliMixin:
 
             # 非合并模式：解析完成后立刻发送 [封面图+文字摘要], 视频随后下载完再单独发送
             # (多P模式自带节点头部说明, 不重复发摘要)
+            summary_msg_id: int | str | None = None
             if not self.bili_merge_send and not is_multi_page:
                 early_summary = self._build_bili_summary(
                     title=title,
@@ -1181,6 +1182,7 @@ class BilibiliMixin:
                     source_url=ref.source_url,
                     description=info.get("desc", ""),
                 )
+                early_summary += "\n视频搬运中，请稍等喵！"
                 cover_path = await self._download_bili_cover(
                     cover_url, bvid, request_id
                 )
@@ -1194,7 +1196,45 @@ class BilibiliMixin:
                     title[:30],
                     bool(cover_path),
                 )
-                await event.send(MessageChain(chain))
+                # 优先走 send_group_msg 以捕获 message_id, 供视频消息引用本条摘要
+                try:
+                    summary_chain = MessageChain(chain)
+                    aiocq_event = None
+                    try:
+                        from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
+                            AiocqhttpMessageEvent,
+                        )
+
+                        if isinstance(event, AiocqhttpMessageEvent):
+                            aiocq_event = event
+                    except Exception:  # noqa: BLE001
+                        aiocq_event = None
+                    if (
+                        aiocq_event is not None
+                        and event.get_group_id()
+                        and getattr(aiocq_event, "bot", None)
+                    ):
+                        payload = await AiocqhttpMessageEvent._parse_onebot_json(
+                            summary_chain
+                        )
+                        ret = await aiocq_event.bot.call_action(
+                            "send_group_msg",
+                            group_id=int(event.get_group_id()),
+                            message=payload,
+                            auto_escape=False,
+                        )
+                        data = ret.get("data") if isinstance(ret, dict) else None
+                        summary_msg_id = (
+                            (data or {}).get("message_id")
+                            if isinstance(data, dict)
+                            else None
+                        ) or (ret.get("message_id") if isinstance(ret, dict) else None)
+                    else:
+                        await event.send(summary_chain)
+                except Exception as exc:
+                    logger.warning("⚠️ B站摘要消息发送回退: %s", str(exc))
+                    summary_msg_id = None
+                    await event.send(MessageChain(chain))
                 if cover_path and cover_path.exists():
                     await asyncio.to_thread(cover_path.unlink, missing_ok=True)
 
@@ -1431,9 +1471,21 @@ class BilibiliMixin:
                     )
                     await event.send(MessageChain([nodes]))
                 else:
-                    # 非合并转发：只发视频
-                    logger.debug("🚀 B站普通消息准备发送%s", source_tag)
-                    await event.send(MessageChain([video_component]))
+                    # 非合并转发：视频单独发送, 若摘要先行已发出则引用该条摘要
+                    if summary_msg_id:
+                        logger.debug(
+                            "🚀 B站普通消息准备发送%s: 引用摘要 message_id=%s",
+                            source_tag,
+                            summary_msg_id,
+                        )
+                        await event.send(
+                            MessageChain(
+                                [Reply(id=str(summary_msg_id)), video_component]
+                            )
+                        )
+                    else:
+                        logger.debug("🚀 B站普通消息准备发送%s", source_tag)
+                        await event.send(MessageChain([video_component]))
 
                 timing["send"] = time.perf_counter() - send_start
                 # endregion
