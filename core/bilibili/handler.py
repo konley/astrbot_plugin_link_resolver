@@ -953,8 +953,9 @@ class BilibiliMixin:
         duration_seconds: int,
         quality: str,
         source_url: str | None,
+        description: str = "",
     ) -> str:
-        """紧凑三行摘要: 标题 / UP主+时长+画质 / 数据行(不换行堆叠)"""
+        """紧凑摘要: 标题 / 简介(截断) / UP主+时长+画质 / 数据行(不换行堆叠)"""
         duration = BilibiliMixin._format_duration(duration_seconds)
         info_parts = [f"UP：{up_name}"]
         if duration:
@@ -976,6 +977,11 @@ class BilibiliMixin:
             "｜".join(info_parts),
             " ".join(stat_parts),
         ]
+        desc = re.sub(r"\s+", " ", (description or "").strip())
+        if desc:
+            if len(desc) > 100:
+                desc = desc[:100] + "…"
+            lines.insert(1, f"简介：{desc}")
         return "\n".join(lines)
 
     async def _render_bili_card(
@@ -1173,6 +1179,7 @@ class BilibiliMixin:
                     duration_seconds=duration_seconds,
                     quality="",
                     source_url=ref.source_url,
+                    description=info.get("desc", ""),
                 )
                 cover_path = await self._download_bili_cover(
                     cover_url, bvid, request_id
@@ -1384,6 +1391,7 @@ class BilibiliMixin:
                     duration_seconds=duration_seconds,
                     quality=actual_quality,
                     source_url=ref.source_url,
+                    description=info.get("desc", ""),
                 )
             timing["render"] = time.perf_counter() - render_start
             # endregion
